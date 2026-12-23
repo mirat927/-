@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Панель ведущего</title>
+<style>
+body{font:17px system-ui,sans-serif;background:#0d1526;color:#fff;max-width:520px;margin:auto;padding:16px}
+button,input{font:inherit;border-radius:12px;border:0;padding:14px;width:100%;box-sizing:border-box}
+button{background:#d4b06a;color:#1c1300;font-weight:700}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+#st{color:#8fe3b0}
+</style></head><body>
+<h2>Панель ведущего</h2><p id="st">Подключаюсь…</p>
+<input id="link" readonly><p><button id="copy">Скопировать ссылку для класса</button></p>
+<div class="g" id="g"></div>
+<input id="msg" placeholder="Сообщение классу" maxlength="80"><p><button id="send">Отправить</button></p>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), alg={name:"ECDSA",namedCurve:"P-256"};
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+(async function(){
+  let saved=null; try{ saved=JSON.parse(localStorage.getItem("santaHost")); }catch(e){}
+  if(!saved){
+    const p=await crypto.subtle.generateKey(alg,true,["sign","verify"]);
+    saved={priv:await crypto.subtle.exportKey("jwk",p.privateKey), pub:b64(await crypto.subtle.exportKey("raw",p.publicKey)), room:Math.random().toString(36).slice(2,9)};
+    try{ localStorage.setItem("santaHost",JSON.stringify(saved)); }catch(e){}
+  }
+  const key=await crypto.subtle.importKey("jwk",saved.priv,alg,false,["sign"]);
+  $("link").value=new URL("index2.html",location.href).href.split("#")[0]+"#r="+saved.room+"&k="+encodeURIComponent(saved.pub);
+  $("copy").onclick=()=>{ $("link").select(); navigator.clipboard.writeText($("link").value).then(()=>$("st").textContent="Ссылка скопирована"); };
+  const net=mqtt.connect("wss://broker.emqx.io:8084/mqtt");
+  net.on("connect",()=>$("st").textContent="Связь есть");
+  net.on("offline",()=>$("st").textContent="Нет связи");
+  async function send(c,a){
+    if(!net.connected) return $("st").textContent="Нет связи, команда не ушла";
+    const d=JSON.stringify({c,a,room:saved.room,n:Date.now()});
+    const s=b64(await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},key,new TextEncoder().encode(d)));
+    net.publish("santa25/"+saved.room,JSON.stringify({d,s})); $("st").textContent="Отправлено";
+  }
+  [["time","+1 мин",60],["time","−1 мин",-60],["pause","Пауза / дальше"],["hint","Подсказка"],["open","Открыть комнату"],["all","Открыть все"],["final","Показать финал"],["party","Конфетти"],["ghost","👻 Скример"],["snow","⛄ Скример"],["eyes","👀 Скример"]]
+  .forEach(([c,n,a])=>{ const b=document.createElement("button"); b.textContent=n; b.onclick=()=>send(c,a); $("g").append(b); });
+  $("send").onclick=()=>{ const t=$("msg").value.trim(); if(t){ send("msg",t); $("msg").value=""; } };
+})();
+</script></body></html>
